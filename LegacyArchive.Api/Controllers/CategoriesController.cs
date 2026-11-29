@@ -1,5 +1,6 @@
 ﻿using LegacyArchive.Application.DTOs;
 using LegacyArchive.Application.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LegacyArchive.Api.Controllers;
@@ -31,6 +32,7 @@ public class CategoriesController : ControllerBase
     }
 
     [HttpGet]
+    [AllowAnonymous]
     public async Task<IActionResult> GetAll()
     {
         var categories =
@@ -40,6 +42,7 @@ public class CategoriesController : ControllerBase
     }
 
     [HttpGet("{id:guid}")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetById(
         Guid id)
     {

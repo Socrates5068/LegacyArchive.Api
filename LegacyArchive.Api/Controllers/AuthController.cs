@@ -1,6 +1,9 @@
-﻿using LegacyArchive.Application.DTOs.Auth;
+﻿using System.Security.Claims;
+using LegacyArchive.Application.DTOs.Auth;
 using LegacyArchive.Application.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.IdentityModel.JsonWebTokens;
 
 namespace LegacyArchive.Api.Controllers;
 
@@ -15,10 +18,22 @@ public class AuthController : ControllerBase
         _authService = authService;
     }
 
+    [AllowAnonymous]
     [HttpPost("login")]
     public async Task<IActionResult> Login(LoginRequest request, CancellationToken cancellationToken)
     {
         var response = await _authService.LoginAsync(request, cancellationToken);
         return Ok(response);
+    }
+
+    [HttpPost("change-password")]
+    public async Task<IActionResult> ChangePassword(
+        ChangePasswordRequest request, CancellationToken cancellationToken)
+    {
+        var userId = Guid.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!);
+
+        await _authService.ChangePasswordAsync(userId, request, cancellationToken);
+
+        return NoContent();
     }
 }

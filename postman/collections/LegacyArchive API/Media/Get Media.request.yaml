@@ -1,5 +1,5 @@
 $kind: http-request
-url: "{{baseUrl}}/api/artworks/01a1fad5-ac74-73f9-bc95-9b20d4919ef1/media"
+url: "{{baseUrl}}/api/artworks/01a21548-c27e-703c-a681-b4ae7fd5cc63/media"
 method: GET
 headers:
   - key: Range

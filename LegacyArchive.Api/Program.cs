@@ -1,3 +1,4 @@
+using LegacyArchive.Api.Extensions;
 using LegacyArchive.Api.Middleware;
 using LegacyArchive.Application;
 using LegacyArchive.Infrastructure;
@@ -20,6 +21,8 @@ namespace LegacyArchive.Api
             // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
             builder.Services.AddOpenApi();
 
+            builder.Services.AddJwtAuthentication(builder.Configuration);
+
             var app = builder.Build();
 
             await app.Services.SeedIdentityAsync();
@@ -27,12 +30,14 @@ namespace LegacyArchive.Api
             // Configure the HTTP request pipeline.
             if (app.Environment.IsDevelopment())
             {
-                app.MapOpenApi();
+                app.MapOpenApi().AllowAnonymous();
             }
 
             app.UseMiddleware<ExceptionMiddleware>();
 
             app.UseHttpsRedirection();
+
+            app.UseAuthentication();
 
             app.UseAuthorization();
 

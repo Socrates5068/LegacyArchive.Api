@@ -1,4 +1,5 @@
 ﻿using LegacyArchive.Application.Interfaces;
+using LegacyArchive.Application.Security;
 using LegacyArchive.Infrastructure.Identity;
 using LegacyArchive.Infrastructure.Imaging;
 using LegacyArchive.Infrastructure.Persistence;
@@ -28,7 +29,7 @@ public static class DependencyInjection
         {
             options.User.RequireUniqueEmail = true;
 
-            options.Password.RequiredLength = 12;
+            options.Password.RequiredLength = PasswordPolicy.MinLength;
             options.Password.RequireNonAlphanumeric = false;
 
             options.Lockout.MaxFailedAccessAttempts = 5;

@@ -1,5 +1,6 @@
 ﻿using LegacyArchive.Application.DTOs;
 using LegacyArchive.Application.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LegacyArchive.Api.Controllers;
@@ -16,6 +17,7 @@ public class ArtworksController : ControllerBase
     }
 
     [HttpGet("{id:guid}")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetById(Guid id)
     {
         var artwork = await _artworkService.GetByIdAsync(id);
@@ -39,6 +41,7 @@ public class ArtworksController : ControllerBase
     }
 
     [HttpGet]
+    [AllowAnonymous]
     public async Task<IActionResult> GetAll([FromQuery] PaginationQuery query)
     {
         var result = await _artworkService.GetAllAsync(query);

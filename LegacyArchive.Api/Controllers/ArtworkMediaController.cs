@@ -1,7 +1,9 @@
 ﻿using LegacyArchive.Application.DTOs;
 using LegacyArchive.Application.Interfaces;
 using LegacyArchive.Application.Models;
+using LegacyArchive.Application.Security;
 using LegacyArchive.Application.Validators.Rules;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LegacyArchive.Api.Controllers;
@@ -37,6 +39,7 @@ public class ArtworkMediaController : ControllerBase
         return Created(media.OriginalUrl, media);
     }
 
+    [AllowAnonymous]
     [HttpGet]
     public async Task<IActionResult> GetAll(Guid artworkId, CancellationToken cancellationToken)
     {
@@ -44,17 +47,38 @@ public class ArtworkMediaController : ControllerBase
         return Ok(media);
     }
 
+    [AllowAnonymous]
     [HttpGet("{mediaId:guid}/{variant}")]
-    public async Task<IActionResult> GetContent(
+    public async Task<IActionResult> GetPublicContent(
+    Guid artworkId, Guid mediaId, MediaVariant variant, CancellationToken cancellationToken)
+    {
+        if (variant == MediaVariant.Original)
+            return NotFound();
+
+        return await ServeMediaAsync(artworkId, mediaId, variant, cancellationToken);
+    }
+
+    [Authorize(Roles = Roles.Admin)]
+    [HttpGet("{mediaId:guid}/original")]
+    public async Task<IActionResult> GetOriginal(
+        Guid artworkId, Guid mediaId, CancellationToken cancellationToken)
+    {
+        return await ServeMediaAsync(artworkId, mediaId, MediaVariant.Original, cancellationToken);
+    }
+
+    private async Task<IActionResult> ServeMediaAsync(
         Guid artworkId, Guid mediaId, MediaVariant variant, CancellationToken cancellationToken)
     {
         var content = await _mediaService.GetContentAsync(artworkId, mediaId, variant, cancellationToken);
 
-        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        if (variant == MediaVariant.Original)
+        {
+            Response.Headers.CacheControl = "private, no-store";
+            return File(content.Content, content.ContentType, content.FileName, enableRangeProcessing: true);
+        }
 
-        return variant == MediaVariant.Original
-            ? File(content.Content, content.ContentType, content.FileName, enableRangeProcessing: true)
-            : File(content.Content, content.ContentType, enableRangeProcessing: true);
+        Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+        return File(content.Content, content.ContentType, enableRangeProcessing: true);
     }
 
     [HttpDelete("{mediaId:guid}")]

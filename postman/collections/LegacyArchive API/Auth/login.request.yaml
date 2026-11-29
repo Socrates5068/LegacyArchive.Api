@@ -10,4 +10,12 @@ body:
     \    \"Password\" : \"LLBv6bN_7nvU_rDF!wwh\"\r
 
     }"
+scripts:
+  - type: afterResponse
+    code: "if (pm.response.code === 200) {\r
+
+      \    pm.environment.set(\"accessToken\", pm.response.json().accessToken);\r
+
+      }"
+    language: text/javascript
 order: 1000
