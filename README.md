@@ -9,7 +9,7 @@ The project has two goals:
 
 It is also a learning project, built step by step to practice a production-style .NET stack.
 
-> **Status: work in progress.** The API is functional for local use. Authentication is not implemented yet, so **do not expose it to the internet** (see [Known limitations](#known-limitations)).
+> **Status: work in progress.** The API is functional and protected with JWT authentication. The frontend and the deployment are still in progress (see [Roadmap](#roadmap)).
 
 ---
 
@@ -22,6 +22,7 @@ It is also a learning project, built step by step to practice a production-style
 | Data access | Entity Framework Core 9 + Npgsql |
 | Database | PostgreSQL 17 (Docker) |
 | Validation | FluentValidation |
+| Authentication | ASP.NET Core Identity + JWT bearer tokens |
 | Image processing | SixLabors.ImageSharp |
 | API testing | Postman (collection versioned in this repo) |
 | Frontend | React *(planned)* |
@@ -75,6 +76,9 @@ Category 1 ──── * Artwork 1 ──── * MediaFile
 - Media served with **immutable HTTP caching** and **range requests** (resumable downloads of originals).
 - **Reordering** of pages (e.g. the pages of a comic) with a single idempotent request.
 - **Cover thumbnail** for each artwork, loaded with a filtered include (no N+1 queries).
+- **Authentication** with ASP.NET Core Identity (hashed passwords, account lockout after 5 failed attempts) and short-lived JWT access tokens.
+- **Secure by default**: every endpoint requires an administrator unless it is explicitly marked as public.
+- **Private originals**: the public gallery serves thumbnails and previews; high-resolution originals are only available to the administrator.
 
 ---
 
@@ -98,13 +102,27 @@ copy .env.example .env      # then edit .env and set a real password
 docker compose up -d
 ```
 
-### 2. Configure the connection string (User Secrets)
+### 2. Configure the secrets (User Secrets)
 
-The connection string is never committed. Store it with User Secrets:
+Secrets are never committed. Store them with User Secrets:
 
 ```powershell
+# Database
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=legacyarchive;Username=postgres;Password=<your-password>" --project LegacyArchive.Api
+
+# JWT signing key (at least 32 characters). Generate a random one:
+$bytes = New-Object byte[] 64
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+[Convert]::ToBase64String($bytes)
+
+dotnet user-secrets set "Jwt:SigningKey" "<generated-key>" --project LegacyArchive.Api
+
+# Administrator account, created automatically on first start (password: 12+ characters)
+dotnet user-secrets set "AdminUser:Email" "<admin-email>" --project LegacyArchive.Api
+dotnet user-secrets set "AdminUser:Password" "<admin-password>" --project LegacyArchive.Api
 ```
+
+The API refuses to start if the signing key is missing or too short. The administrator is only **created** from these values; changing `AdminUser:Password` later does not change the password of an existing user (use `POST /api/auth/change-password`).
 
 ### 3. Configure the media storage folder
 
@@ -159,6 +177,17 @@ dotnet ef database update <PreviousMigrationName> --project Infrastructure --sta
 
 ## API endpoints
 
+**Access:** endpoints marked as *Public* can be called without a token. Every other endpoint requires an `Authorization: Bearer <token>` header from a user with the `Admin` role.
+
+### Authentication
+
+| Method | Route | Description | Access | Success |
+|---|---|---|---|---|
+| `POST` | `/api/auth/login` | Log in with `{ "email", "password" }`; returns `accessToken` and `expiresAt` | Public | `200` |
+| `POST` | `/api/auth/change-password` | Change the password of the logged-in user: `{ "currentPassword", "newPassword" }` | Admin | `204` |
+
+Public read endpoints: `GET /api/categories`, `GET /api/categories/{id}`, `GET /api/artworks`, `GET /api/artworks/{id}`, `GET /api/artworks/{artworkId}/media`, and the `thumbnail` and `preview` image variants.
+
 ### Categories
 
 | Method | Route | Description | Success |
@@ -185,7 +214,8 @@ dotnet ef database update <PreviousMigrationName> --project Infrastructure --sta
 |---|---|---|---|
 | `GET` | `/api/artworks/{artworkId}/media` | List the media of an artwork, ordered by page | `200` |
 | `POST` | `/api/artworks/{artworkId}/media` | Upload a scan (`multipart/form-data`, field `file`) | `201` |
-| `GET` | `/api/artworks/{artworkId}/media/{mediaId}/{variant}` | Get the image: `thumbnail`, `preview` or `original` | `200` / `206` |
+| `GET` | `/api/artworks/{artworkId}/media/{mediaId}/{variant}` | Get the image: `thumbnail` or `preview` (public) | `200` / `206` |
+| `GET` | `/api/artworks/{artworkId}/media/{mediaId}/original` | Download the original file (**Admin only**) | `200` / `206` |
 | `PUT` | `/api/artworks/{artworkId}/media/order` | Reorder pages: `{ "mediaIds": [...] }` with **all** media ids | `200` |
 | `DELETE` | `/api/artworks/{artworkId}/media/{mediaId}` | Delete a scan and its files | `204` |
 
@@ -196,6 +226,8 @@ Accepted formats: `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.webp` (max. 100 MB
 | Status | When |
 |---|---|
 | `400 Bad Request` | Validation errors, invalid image, invalid page order |
+| `401 Unauthorized` | Missing, invalid or expired token; wrong email or password |
+| `403 Forbidden` | Valid token, but the user does not have the required role |
 | `404 Not Found` | Category, artwork or media not found |
 | `409 Conflict` | Duplicate category name, or category still in use |
 | `500 Internal Server Error` | Unexpected error (details are logged, never returned) |
@@ -226,6 +258,8 @@ Files live on disk; the database only stores metadata and relative paths.
 
 The Postman collection is versioned in [`postman/`](postman/) and synced by a GitHub Action.
 
+Run **Auth → Login** first: a post-response script stores the token in the `accessToken` environment variable (marked as secret, so it is never committed), and the collection sends it as a bearer token on every request.
+
 Media tests use files in `.postman/test-files/`, which are **not committed** (some are larger than 100 MB). Generate them with PowerShell inside that folder:
 
 ```powershell
@@ -252,6 +286,12 @@ fsutil file createnew huge.jpg 125000000       # ~120 MB: rejected by the reques
 | Offset pagination | Allows jumping to any page; enough for thousands of artworks. |
 | Non-unique `(ArtworkId, SortOrder)` index | Speeds up ordering and `MAX(SortOrder)`; a unique index would block swapping pages. |
 | Validation in two layers | FluentValidation checks the shape of a request; services check consistency with the data (e.g. existing ids). |
+| Secure by default (fallback authorization policy) | A new endpoint without attributes is protected, not public. Forgetting an attribute causes a `401`, not a security hole. |
+| No public registration; the admin is seeded | Only the artist and the maintainer manage content. Fewer endpoints, smaller attack surface. |
+| Same error for unknown email, wrong password and locked account | Prevents user enumeration. Lockouts are logged for the administrator. |
+| Separate route for originals and an explicit check in the public route | Enums bind from numbers, so `/media/{id}/0` would otherwise reach the original through the public route. |
+| `Cache-Control: private, no-store` for originals | Prevents shared caches (CDNs, proxies) from serving a private file to other visitors. |
+| User id taken from the token (`sub`), never from the request body | Prevents changing another user's data by sending a different id (IDOR). |
 
 ---
 
@@ -259,7 +299,7 @@ fsutil file createnew huge.jpg 125000000       # ~120 MB: rejected by the reques
 
 These are known and accepted for the current stage of the project:
 
-1. **No authentication or authorization yet.** Every endpoint is public, including delete operations and downloads of original scans. The API must not be exposed to the internet until this is implemented.
+1. **Issued tokens cannot be revoked.** JWTs are stateless: after a password change, tokens already issued stay valid until they expire (60 minutes). Short-lived access tokens with revocable refresh tokens would solve this.
 2. **Concurrent uploads to the same artwork can produce duplicate page numbers.** `SortOrder` is calculated as `MAX + 1` without a lock (a race condition). The planned frontend will upload files sequentially; duplicates can be fixed with the reorder endpoint.
 3. **Orphaned files are not cleaned automatically.** If a folder cannot be deleted from disk, a warning is logged, but there is no background job yet that removes folders without a matching database row.
 4. **Category name uniqueness is checked only in the service.** Two simultaneous requests could create the same name; a unique index in the database would close this gap.
@@ -267,6 +307,7 @@ These are known and accepted for the current stage of the project:
 6. **Single local storage, no automated backups yet.** The storage is behind `IFileStorage`, so it can be moved to MinIO or S3 later, but backups of the database and the scans are still manual.
 7. **`CancellationToken` is only propagated in the media endpoints.** Category and artwork endpoints do not stop their database work when the client disconnects.
 8. **The request size limit error is generated by ASP.NET Core** and reports the limit in bytes. Friendly size validation will be done client-side in the frontend.
+9. **Login has account lockout, but no rate limiting per IP address.** Lockout protects a single account; a rate limiter would also slow down attacks spread across many accounts or requests.
 
 ---
 
@@ -275,7 +316,8 @@ These are known and accepted for the current stage of the project:
 - [x] CRUD for categories and artworks
 - [x] Validation, error handling and pagination
 - [x] Media upload, image variants, serving, reordering and deletion
-- [ ] Authentication and authorization (ASP.NET Core Identity + JWT); private originals
+- [x] Authentication and authorization (ASP.NET Core Identity + JWT); private originals
+- [ ] Refresh tokens, token revocation and rate limiting on login
 - [ ] React frontend: public gallery and admin panel
 - [ ] Automated tests (unit and integration with Testcontainers)
 - [ ] Dockerfile for the API and full `docker compose` setup
